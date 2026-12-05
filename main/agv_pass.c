@@ -5,6 +5,7 @@
 #include "bridge_util.h"
 #include "uart_bridge.h"
 #include "dsp_ota.h"
+#include "esp_timer.h"
 #include "agv_pass.h"
 
 #define AGV_STX        0x02
@@ -20,6 +21,7 @@ static char              s_wait_type;   // 0 = 대기 없음
 static char              s_wait_msg;
 static uint8_t           s_reply[AGV_FRAME_MAX];
 static size_t            s_reply_len;
+static volatile uint32_t s_tx, s_rx, s_to, s_jdrop, s_lat, s_lat_max;   // BR-14 통계 · BR-13 지연(us)
 
 void agv_pass_init(void)
 {
@@ -58,14 +60,23 @@ size_t agv_pass_exec(const char *body, char *out, size_t cap)
     taskEXIT_CRITICAL(&s_mux);
 
     size_t r;
-    if (!uart_bridge_send_main(f, n + 2)) {
+    int64_t t0 = esp_timer_get_time();
+    bool sent = uart_bridge_send_main(f, n + 2);
+    if (sent) {
+        s_lat = (uint32_t)(esp_timer_get_time() - t0);
+        if (s_lat > s_lat_max) s_lat_max = s_lat;
+        s_tx++;
+    }
+    if (!sent) {
         r = put(out, cap, "E txfull\n");
     } else if (xSemaphoreTake(s_reply_sem, pdMS_TO_TICKS(body[0] == 'J' ? AGV_J_WAIT_MS : AGV_M_WAIT_MS)) == pdTRUE &&
                bu_agv_reply_match(s_reply, s_reply_len, body[0], body[2])) {
         // s_reply 는 대기 해제 뒤 observe 가 다시 쓰지 않음 (s_wait_type = 0). 짝 재확인 = 직전 호출의 늦은 신호 거름
+        s_rx++;
         int k = snprintf(out, cap, "R %.*s\n", (int)(s_reply_len - 2), (const char *)s_reply + 1);
         r = k < 0 ? 0 : ((size_t)k < cap ? (size_t)k : cap - 1);
     } else {
+        s_to++;
         r = put(out, cap, "E timeout\n");
     }
     taskENTER_CRITICAL(&s_mux);
@@ -73,6 +84,19 @@ size_t agv_pass_exec(const char *body, char *out, size_t cap)
     taskEXIT_CRITICAL(&s_mux);
     xSemaphoreGive(s_lock);
     return r;
+}
+
+void agv_pass_count_server_j(void)
+{
+    s_jdrop++;
+}
+
+size_t agv_pass_json(char *buf, size_t cap)
+{
+    int n = snprintf(buf, cap, "{\"tx\":%lu,\"rx\":%lu,\"to\":%lu,\"jd\":%lu,\"lat\":%lu,\"latmax\":%lu}",
+                     (unsigned long)s_tx, (unsigned long)s_rx, (unsigned long)s_to, (unsigned long)s_jdrop,
+                     (unsigned long)s_lat, (unsigned long)s_lat_max);
+    return n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
 }
 
 bool agv_pass_observe(const uint8_t *frame, size_t len)

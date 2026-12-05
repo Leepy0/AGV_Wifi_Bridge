@@ -260,9 +260,31 @@ static void test_agv(void)
     CHECK(r && !bu_agv_reply_match(r->b, 3, 'J', '2'));
 }
 
+// 서버발 J 차단 (BR-12, FT-22): J 프레임 있으면 true, M · 그 밖은 통과
+static void test_server_j(void)
+{
+    for (size_t i = 0; i < sizeof(k_agv) / sizeof(k_agv[0]); i++) {
+        const agv_vec_t *v = &k_agv[i];
+        CHECK(bu_agv_has_j(v->b, v->n) == (v->b[1] == 'J'));      // J 벡터 10건 차단, M 4건 통과
+    }
+    const uint8_t w[] = { 0x02, 'W', '0', '1', '0', '7', 0x03 };   // ACS 프레임은 통과
+    CHECK(!bu_agv_has_j(w, sizeof(w)));
+    const agv_vec_t *j = agv_vec("J_REQ_DRIVE_50_50"), *m = agv_vec("M_Pr_30");
+    uint8_t two[64];
+    memcpy(two, w, sizeof(w));
+    memcpy(two + sizeof(w), j->b, j->n);                            // 뒤에 J 가 붙은 묶음도 차단
+    CHECK(bu_agv_has_j(two, sizeof(w) + j->n));
+    memcpy(two + sizeof(w), m->b, m->n);
+    CHECK(!bu_agv_has_j(two, sizeof(w) + m->n));
+    const uint8_t noj[] = { 'J', 0x02 };                            // STX 뒤가 아닌 J, 끝의 STX
+    CHECK(!bu_agv_has_j(noj, sizeof(noj)));
+    CHECK(!bu_agv_has_j(NULL, 0));
+}
+
 int main(void)
 {
     test_agv();
+    test_server_j();
     test_json_i64();
     test_time_solve();
     test_hb_ms();

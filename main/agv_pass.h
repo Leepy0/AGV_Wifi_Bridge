@@ -10,5 +10,9 @@
 void   agv_pass_init(void);
 // 검사 → STX · ETX 부착 → 메인보드 송신 → 응답 대기(J 100 ms, M 400 ms). 최대 400 ms 블로킹
 size_t agv_pass_exec(const char *body, char *out, size_t cap);
+// 서버발 J 폐기 1건 기록 (BR-12, net_bridge 가 호출)
+void   agv_pass_count_server_j(void);
+// stat json 의 "agv" 객체 한 개 (BR-14): tx 송신 · rx 응답 · to 시간 초과 · jd 서버발 J 폐기 · lat/latmax 수신 처리→UART 송신 지연(us, BR-13)
+size_t agv_pass_json(char *buf, size_t cap);
 // 메인보드 수신 프레임 관찰 (on_main_frame). J · M 이면 true = 서버 전달 제외. 기다리던 짝이면 대기 해제, 늦은 응답은 폐기
 bool   agv_pass_observe(const uint8_t *frame, size_t len);

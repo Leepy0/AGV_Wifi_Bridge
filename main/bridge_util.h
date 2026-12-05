@@ -225,6 +225,15 @@ static inline int bu_agv_body_check(const char *s, size_t n)
     return BU_AGV_OK;
 }
 
+// 서버 하향 페이로드에 J 프레임(STX 바로 뒤 'J')이 하나라도 있으면 true (BR-12, FT-22: J 만 차단, M · 그 밖은 통과)
+static inline bool bu_agv_has_j(const uint8_t *p, size_t n)
+{
+    for (size_t i = 0; i + 1 < n; i++) {
+        if (p[i] == 0x02 && p[i + 1] == 'J') return true;
+    }
+    return false;
+}
+
 // 메인보드 수신 프레임(STX..ETX)이 기다리는 응답인지: 같은 종류 + 같은 MsgID(자리 3) + 본문 검사 통과
 static inline bool bu_agv_reply_match(const uint8_t *f, size_t len, char type, char msg)
 {

@@ -27,6 +27,8 @@
 #include "setup.h"
 #include "cmd.h"
 #include "dsp_ota.h"
+#include "agv_pass.h"
+#include "bridge_util.h"
 
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
 #define BR_WIFI_BW20 WIFI_BW20
@@ -377,6 +379,10 @@ static void net_rx_task(void *arg)
                 s_st.rx_foreign++;
                 break;
             }
+            if (bu_agv_has_j(pl, h.len)) {      // 서버발 J 차단 (BR-12, FT-22) — 조종은 현장 연결만. M 은 통과
+                agv_pass_count_server_j();
+                break;
+            }
             uart_bridge_send_main(pl, h.len);   // 실패 시 uart tx_drop 카운트
             if (g_monitor) {
                 ESP_LOG_BUFFER_HEXDUMP("MAIN<", pl, h.len, ESP_LOG_INFO);
@@ -552,7 +558,7 @@ size_t net_format_status_json(char *buf, size_t cap)
        "\"wifi\":{\"up\":%s,\"mac\":\"" MACSTR "\",\"ip\":\"" IPSTR "\",\"rssi\":%d,\"ch\":%u,\"bssid\":\"" MACSTR "\","
        "\"disc\":%lu,\"reason\":%u},"
        "\"net\":{\"tx\":%lu,\"tx_err\":%lu,\"tx_offline\":%lu,\"rx\":%lu,\"rx_bad\":%lu,\"rx_foreign\":%lu},"
-       "\"setup\":{\"on\":%s,\"name\":\"%s\"},\"dsp\":",
+       "\"setup\":{\"on\":%s,\"name\":\"%s\"},\"agv\":",
        esp_app_get_description()->version, ota_running_partition(), ota_state_str(), cfg_state_str(),
        (long long)(esp_timer_get_time() / 1000000),
        up ? "true" : "false", MAC2STR(mac), IP2STR(&ip.ip), ap.rssi, ap.primary, MAC2STR(ap.bssid),
@@ -560,6 +566,10 @@ size_t net_format_status_json(char *buf, size_t cap)
        (unsigned long)s_st.tx_pkts, (unsigned long)s_st.tx_err, (unsigned long)s_st.tx_offline,
        (unsigned long)s_st.rx_pkts, (unsigned long)s_st.rx_bad, (unsigned long)s_st.rx_foreign,
        setup_active() ? "true" : "false", setup_name());
+    d = ok ? agv_pass_json(buf + n, cap - n) : 0;
+    ok = ok && d > 0;
+    n += d;
+    JS(",\"dsp\":");
     d = ok ? dsp_ota_format_json(buf + n, cap - n) : 0;
     ok = ok && d > 0;
     n += d;
