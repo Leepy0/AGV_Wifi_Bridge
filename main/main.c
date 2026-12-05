@@ -12,12 +12,16 @@
 #include "ota.h"
 #include "setup.h"
 #include "dsp_ota.h"
+#include "agv_pass.h"
 
 static const char *TAG = "main";
 
 // 메인보드(J4) 수신 프레임 → 서버
 static void on_main_frame(const uint8_t *data, size_t len)
 {
+    if (agv_pass_observe(data, len)) {  // J · M 은 현장 도구 통과 응답 — 서버로 올리지 않음 (BR-11)
+        return;
+    }
     if (dsp_ota_observe(data, len)) {   // 브리지 앞 R 응답은 서버로 올리지 않음 (PAN ID 학습도 여기서)
         return;
     }
@@ -52,6 +56,7 @@ void app_main(void)
     cfg_print();
     ota_init();     // 새 펌웨어면 롤백 대기 시작 (서버 패킷 수신 시 확정)
 
+    agv_pass_init();
     // UART 를 먼저 올려 Wi-Fi 가 안 붙어도 RFID → 메인보드 바이패스는 동작
     ESP_ERROR_CHECK(uart_bridge_start(on_main_frame, on_rfid_frame));
 

@@ -8,8 +8,17 @@
 #include "dsp_ota.h"
 #include "dsp_pkg.h"
 #include "timesync.h"
+#include "agv_pass.h"
 #include "cmd.h"
 #include "test_common.h"
+
+static int s_agv_calls;
+static char s_agv_body[100];
+size_t agv_pass_exec(const char *body, char *out, size_t cap) {
+    s_agv_calls++;
+    snprintf(s_agv_body, sizeof(s_agv_body), "%s", body);
+    return (size_t)snprintf(out, cap, "R J0207R00751012+055\n");
+}
 
 app_cfg_t g_cfg;
 volatile bool g_monitor;
@@ -236,6 +245,22 @@ int main(void)
     CHECK(s_time_lines == before + 1 && strstr(out, "time: not synced") != NULL);
     run("help", CMD_SRC_LOCAL, out, sizeof(out), &act);
     CHECK(strstr(out, "| time |") != NULL);
+
+    // agv 통과 (BR-11): UDP 거부, 현장은 본문을 줄 끝까지 그대로 (M 의 BCC 앞 공백 유지)
+    run("agv J0207D+050+0500DCE", CMD_SRC_SERVER, out, sizeof(out), &act);
+    CHECK(strcmp(out, "E local_only\n") == 0 && s_agv_calls == 0 && act == CMD_ACT_NONE);
+    run("agv M0107PR020B01F5B6 F", CMD_SRC_SERVER, out, sizeof(out), &act);
+    CHECK(strcmp(out, "E local_only\n") == 0 && s_agv_calls == 0);
+    run("agv J0207D+050+0500DCE", CMD_SRC_LOCAL, out, sizeof(out), &act);
+    CHECK(s_agv_calls == 1 && strcmp(s_agv_body, "J0207D+050+0500DCE") == 0 && strcmp(out, "R J0207R00751012+055\n") == 0);
+    run("agv   M0107PR020B01F5B6 F\r\n", CMD_SRC_LOCAL, out, sizeof(out), &act);
+    CHECK(s_agv_calls == 2 && strcmp(s_agv_body, "M0107PR020B01F5B6 F") == 0);
+    run("agv", CMD_SRC_LOCAL, out, sizeof(out), &act);
+    CHECK(s_agv_calls == 3 && s_agv_body[0] == '\0');                      // 빈 본문은 agv_pass_exec 가 E type
+    run("help", CMD_SRC_LOCAL, out, sizeof(out), &act);
+    CHECK(strstr(out, "| defaults | agv <frame>\n") != NULL);
+    run("help", CMD_SRC_SERVER, out, sizeof(out), &act);
+    CHECK(strstr(out, "agv") == NULL);
 
     // 빈 줄은 cfg 텍스트 (strtok 결과 NULL 경로)
     run("", CMD_SRC_LOCAL, out, sizeof(out), &act);

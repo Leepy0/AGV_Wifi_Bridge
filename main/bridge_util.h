@@ -202,3 +202,32 @@ static inline void bu_login_ok(bu_login_guard_t *g, uint32_t session)
     g->session = session;
     g->fails = 0;
 }
+
+// ───── agv 통과 명령 (BR-11) — 본문 = 프레임의 STX 다음 ~ BCC (STX · ETX 제외) ─────
+//  - 종류 J: 18자 고정 (20바이트 프레임)
+//  - 종류 M: 15~79자 (페이로드 없는 ID · ST 15자, 페이로드 32바이트 상한 79자)
+//  - 그 밖의 종류(ACS E W A N C 등)는 주입 차단
+#define BU_AGV_J_LEN     18
+#define BU_AGV_M_MIN     15
+#define BU_AGV_M_MAX     79
+#define BU_AGV_OK        0
+#define BU_AGV_E_TYPE    1      // 첫 글자 J · M 아님, 또는 인쇄 문자(0x20~0x7E) 아닌 바이트
+#define BU_AGV_E_LEN     2      // 종류별 길이 범위 밖
+
+// 본문 s[0..n) 검사. 호기·BCC·CRC 는 DSP 가 검사 (호기 변경 직후에도 통과해야 함)
+static inline int bu_agv_body_check(const char *s, size_t n)
+{
+    if (n == 0 || (s[0] != 'J' && s[0] != 'M')) return BU_AGV_E_TYPE;
+    for (size_t i = 0; i < n; i++) {
+        if (s[i] < 0x20 || s[i] > 0x7E) return BU_AGV_E_TYPE;
+    }
+    if (s[0] == 'J' ? n != BU_AGV_J_LEN : (n < BU_AGV_M_MIN || n > BU_AGV_M_MAX)) return BU_AGV_E_LEN;
+    return BU_AGV_OK;
+}
+
+// 메인보드 수신 프레임(STX..ETX)이 기다리는 응답인지: 같은 종류 + 같은 MsgID(자리 3) + 본문 검사 통과
+static inline bool bu_agv_reply_match(const uint8_t *f, size_t len, char type, char msg)
+{
+    return len >= 4 && f[0] == 0x02 && f[len - 1] == 0x03 && f[1] == (uint8_t)type && f[3] == (uint8_t)msg &&
+           bu_agv_body_check((const char *)f + 1, len - 2) == BU_AGV_OK;
+}

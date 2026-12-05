@@ -18,7 +18,7 @@ $(BIN)/test_bridge_util: test_bridge_util.c $(MAIN)/bridge_util.h | $(BIN)
 $(BIN)/test_ota_start: test_ota_start.c $(MAIN)/ota.c $(MAIN)/ota.h $(MAIN)/bridge_util.h | $(BIN)
 	$(CC) $(CFLAGS) $(INC) -o $@ test_ota_start.c $(MAIN)/ota.c
 
-$(BIN)/test_cmd: test_cmd.c $(MAIN)/cmd.c $(MAIN)/cmd.h | $(BIN)
+$(BIN)/test_cmd: test_cmd.c $(MAIN)/cmd.c $(MAIN)/cmd.h $(MAIN)/agv_pass.h | $(BIN)
 	$(CC) $(CFLAGS) $(INC) -o $@ test_cmd.c $(MAIN)/cmd.c
 
 run: $(TESTS)

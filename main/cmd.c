@@ -10,6 +10,7 @@
 #include "dsp_ota.h"
 #include "dsp_pkg.h"
 #include "timesync.h"
+#include "agv_pass.h"
 #include "cmd.h"
 
 static size_t clamp(int n, size_t cap)
@@ -230,9 +231,16 @@ size_t cmd_exec(char *line, cmd_src_t src, char *out, size_t cap, cmd_act_t *act
         }
         return dsp_ota_format(out, cap);
     }
+    if (strcmp(cmd, "agv") == 0) {
+        // agv <본문> — 메인보드 J · M 프레임 통과 (BR-11). 현장(BLE · USB)만, M 본문의 공백까지 줄 끝 그대로
+        if (src != CMD_SRC_LOCAL) {
+            return clamp(snprintf(out, cap, "E local_only\n"), cap);
+        }
+        return agv_pass_exec(rest ? rest + strspn(rest, " ") : "", out, cap);
+    }
     if (strcmp(cmd, "help") == 0) {
         return clamp(snprintf(out, cap, "cfg [json] | set <key> <value> | save | discard | reboot | stat [json] | time | scan | nettest [host] | setup [on|off] | dsp [ver|apply|pkg]%s\n",
-                              src == CMD_SRC_LOCAL ? " | dsp pkg json | dsp pkg read <slot> <off> <len> | defaults" : ""), cap);
+                              src == CMD_SRC_LOCAL ? " | dsp pkg json | dsp pkg read <slot> <off> <len> | defaults | agv <frame>" : ""), cap);
     }
     return clamp(snprintf(out, cap, "unknown command '%s' - type help\n", cmd), cap);
 }

@@ -12,7 +12,9 @@
 #include "dsp_ota.h"
 #include "esp_app_desc.h"
 #include "cmd.h"
+#include "agv_pass.h"
 #include "timesync.h"
+#include "bridge_util.h"
 #include "console_cmd.h"
 
 static const char *TAG = "console";
@@ -214,6 +216,26 @@ static int cmd_dsp(int argc, char **argv)
     return 0;
 }
 
+// agv <본문> : 메인보드 J · M 프레임 통과 (BR-11). 콘솔이 공백으로 나눈 인자를 한 칸 공백으로 다시 이음 (M 의 BCC 앞 공백)
+static int con_agv(int argc, char **argv)
+{
+    static char body[BU_AGV_M_MAX + 2];
+    static char txt[BU_AGV_M_MAX + 8];
+    size_t n = 0;
+    body[0] = '\0';
+    for (int i = 1; i < argc; i++) {
+        int k = snprintf(body + n, sizeof(body) - n, i > 1 ? " %s" : "%s", argv[i]);
+        if (k < 0 || (size_t)k >= sizeof(body) - n) {
+            puts("E len");
+            return 1;
+        }
+        n += (size_t)k;
+    }
+    agv_pass_exec(body, txt, sizeof(txt));
+    fputs(txt, stdout);
+    return 0;
+}
+
 static int cmd_log(int argc, char **argv)
 {
     if (argc != 2) {
@@ -291,6 +313,7 @@ void console_start(void)
         { .command = "log",      .help = "log <none|error|warn|info|debug|verbose> : runtime log level", .func = cmd_log },
         { .command = "ota",      .help = "ota [<url>|confirm] : firmware update / confirm", .func = cmd_ota },
         { .command = "setup",    .help = "setup [on|off] : wireless setup mode (phone BLE)", .func = cmd_setup },
+        { .command = "agv",      .help = "agv <frame> : send J / M frame body (STX..BCC excl. STX) to main board, wait reply", .func = con_agv },
         { .command = "dsp",      .help = "dsp [ver|apply|pkg [json|read <slot> <off> <len>]] : main board firmware status / query / apply staged / stored packages", .func = cmd_dsp },
     };
     for (size_t i = 0; i < sizeof(cmds) / sizeof(cmds[0]); i++) {
