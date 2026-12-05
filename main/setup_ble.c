@@ -42,8 +42,14 @@ static portMUX_TYPE      s_mux = portMUX_INITIALIZER_UNLOCKED;
 static char              s_rx[RX_MAX];          // 수신 누적 (host 태스크 → setup 태스크)
 static size_t            s_rx_len;
 static int64_t           s_rx_last;
+static int64_t           s_eol_t;               // 버퍼 첫 줄바꿈 도착 시각 (0 = 없음) — agv J 지연 시작점 (BR-13)
 
 static int gap_event(struct ble_gap_event *ev, void *arg);
+
+static bool has_eol(const void *s, size_t n)
+{
+    return memchr(s, '\n', n) != NULL || memchr(s, '\r', n) != NULL;
+}
 
 static int chr_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
@@ -62,6 +68,9 @@ static int chr_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt 
     memcpy(s_rx + s_rx_len, buf, n);
     s_rx_len += n;
     s_rx_last = now;
+    if (s_eol_t == 0 && has_eol(buf, n)) {
+        s_eol_t = now;
+    }
     taskEXIT_CRITICAL(&s_mux);
     setup_wake();
     return 0;
@@ -122,6 +131,7 @@ static int gap_event(struct ble_gap_event *ev, void *arg)
             s_session++;
             taskENTER_CRITICAL(&s_mux);
             s_rx_len = 0;
+            s_eol_t = 0;
             taskEXIT_CRITICAL(&s_mux);
             ESP_LOGI(TAG, "phone connected");
             // 연결 간격 45~75ms 요청 (iOS 규칙 충족) — 타이핑에는 충분하고 Wi-Fi 몫의 무선 시간을 덜 뺏음
@@ -263,7 +273,7 @@ bool sble_take_subscribed(void)
     return v;
 }
 
-bool sble_take_line(char *out, size_t cap)
+bool sble_take_line(char *out, size_t cap, int64_t *rx_us)
 {
     int64_t now = esp_timer_get_time();
     bool got = false;
@@ -280,9 +290,11 @@ bool sble_take_line(char *out, size_t cap)
             skip++;
         }
         got = true;
+        *rx_us = s_eol_t;
     } else if (s_rx_len > 0 && now - s_rx_last >= LINE_IDLE_US) {  // 줄바꿈 없이 끝난 입력
         take = skip = s_rx_len;
         got = true;
+        *rx_us = s_rx_last;
     }
     if (got) {
         size_t n = take < cap - 1 ? take : cap - 1;
@@ -290,6 +302,10 @@ bool sble_take_line(char *out, size_t cap)
         out[n] = '\0';
         memmove(s_rx, s_rx + skip, s_rx_len - skip);
         s_rx_len -= skip;
+        // shortcut: 밀린 다음 줄은 앞 줄 도착 시각을 이어 씀(지연 과대 쪽), 줄별 정확한 값이 필요하면 줄마다 기록
+        if (!has_eol(s_rx, s_rx_len)) {
+            s_eol_t = 0;
+        }
     }
     taskEXIT_CRITICAL(&s_mux);
     return got;
@@ -346,6 +362,7 @@ void sble_disconnect(void)
     vTaskDelay(pdMS_TO_TICKS(200));             // 직전 알림(안내 문구)이 나갈 여유
     taskENTER_CRITICAL(&s_mux);
     s_rx_len = 0;                               // 끊긴 연결의 남은 입력 폐기
+    s_eol_t = 0;
     taskEXIT_CRITICAL(&s_mux);
     int rc = ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
     if (rc != 0 && rc != BLE_HS_ENOTCONN) {

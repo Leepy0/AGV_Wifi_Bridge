@@ -2,6 +2,7 @@
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "freertos/task.h"
 #include "bridge_util.h"
 #include "uart_bridge.h"
 #include "dsp_ota.h"
@@ -22,6 +23,10 @@ static char              s_wait_msg;
 static uint8_t           s_reply[AGV_FRAME_MAX];
 static size_t            s_reply_len;
 static volatile uint32_t s_tx, s_rx, s_to, s_jdrop, s_lat, s_lat_max;   // BR-14 통계 · BR-13 지연(us)
+static int64_t           s_mark_rx;     // BLE 줄 수신 시각 (setup 태스크 전용)
+static TaskHandle_t      s_mark_task;
+static int64_t           s_lat_t0;      // UART 송신 기다리는 J 의 시작 시각 (0 = 없음, s_mux)
+static char              s_lat_msg;
 
 void agv_pass_init(void)
 {
@@ -35,8 +40,19 @@ static size_t put(char *out, size_t cap, const char *s)
     return n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
 }
 
+void agv_pass_mark_rx(int64_t rx_us)
+{
+    s_mark_task = xTaskGetCurrentTaskHandle();
+    s_mark_rx   = rx_us;
+}
+
 size_t agv_pass_exec(const char *body, char *out, size_t cap)
 {
+    int64_t rx_us = 0;
+    if (xTaskGetCurrentTaskHandle() == s_mark_task) {   // 표시한 태스크(BLE)만 — USB 콘솔 경로는 지연 집계 제외
+        rx_us     = s_mark_rx;
+        s_mark_rx = 0;
+    }
     if (dsp_ota_busy() || dsp_ota_staging() || uart_bridge_raw_active()) {
         return put(out, cap, "E busy\n");
     }
@@ -57,17 +73,19 @@ size_t agv_pass_exec(const char *body, char *out, size_t cap)
     taskENTER_CRITICAL(&s_mux);
     s_wait_type = body[0];
     s_wait_msg  = body[2];
+    s_lat_t0    = body[0] == 'J' ? rx_us : 0;   // 지연 = J 만, BLE 수신 → UART 송신 (agv_pass_tx_done 에서 끝)
+    s_lat_msg   = body[2];
     taskEXIT_CRITICAL(&s_mux);
 
     size_t r;
-    int64_t t0 = esp_timer_get_time();
     bool sent = uart_bridge_send_main(f, n + 2);
     if (sent) {
-        s_lat = (uint32_t)(esp_timer_get_time() - t0);
-        if (s_lat > s_lat_max) s_lat_max = s_lat;
         s_tx++;
     }
     if (!sent) {
+        taskENTER_CRITICAL(&s_mux);
+        s_lat_t0 = 0;
+        taskEXIT_CRITICAL(&s_mux);
         r = put(out, cap, "E txfull\n");
     } else if (xSemaphoreTake(s_reply_sem, pdMS_TO_TICKS(body[0] == 'J' ? AGV_J_WAIT_MS : AGV_M_WAIT_MS)) == pdTRUE &&
                bu_agv_reply_match(s_reply, s_reply_len, body[0], body[2])) {
@@ -89,6 +107,25 @@ size_t agv_pass_exec(const char *body, char *out, size_t cap)
 void agv_pass_count_server_j(void)
 {
     s_jdrop++;
+}
+
+void agv_pass_tx_done(const uint8_t *f, size_t len)
+{
+    if (len < 4 || f[0] != AGV_STX || f[1] != 'J') {
+        return;
+    }
+    int64_t now = esp_timer_get_time();
+    int64_t t0 = 0;
+    taskENTER_CRITICAL(&s_mux);
+    if (s_lat_t0 != 0 && f[3] == (uint8_t)s_lat_msg) {     // MsgID 대조 = 큐에 남은 앞 J 와 섞이지 않게
+        t0 = s_lat_t0;
+        s_lat_t0 = 0;
+    }
+    taskEXIT_CRITICAL(&s_mux);
+    if (t0 != 0) {
+        s_lat = (uint32_t)(now - t0);
+        if (s_lat > s_lat_max) s_lat_max = s_lat;
+    }
 }
 
 size_t agv_pass_json(char *buf, size_t cap)

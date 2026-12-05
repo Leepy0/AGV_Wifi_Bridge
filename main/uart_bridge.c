@@ -11,6 +11,7 @@
 #include "app_config.h"
 #include "uart_bridge.h"
 #include "bootproto.h"
+#include "agv_pass.h"
 
 static const char *TAG = "uart";
 
@@ -205,6 +206,7 @@ static void main_tx_task(void *arg)
             continue;
         }
         uart_write_bytes(p->uart, item.data, item.len);
+        agv_pass_tx_done(item.data, item.len);      // agv J 지연 끝 시각 (BR-13)
         p->st.tx_frames++;
         p->st.tx_bytes += item.len;
         if (gap > 0) {

@@ -19,6 +19,7 @@
 #include "setup_ble.h"
 #include "dsp_ota.h"
 #include "bridge_util.h"
+#include "agv_pass.h"
 
 static const char *TAG = "setup";
 
@@ -207,6 +208,7 @@ static void ble_poll(void)
     cmd_act_t act;
     uint8_t mac[6] = {0};
     size_t n;
+    int64_t rx_us;
 
     if (sble_take_subscribed()) {
         // 로그인 전에 MAC · 설정 상태를 알려서 설치 보드를 목록에서 구분 (BR-9)
@@ -216,7 +218,7 @@ static void ble_poll(void)
                      BLE_PASS[0] ? "login <password>" : "type help");
         ble_reply(out, n);
     }
-    while (sble_take_line(line, sizeof(line))) {
+    while (sble_take_line(line, sizeof(line), &rx_us)) {
         if (line[0] == '\0') {
             continue;                   // CR/LF 가 따로 온 경우 등 빈 줄
         }
@@ -246,6 +248,7 @@ static void ble_poll(void)
             ble_reply(out, n);
             continue;
         }
+        agv_pass_mark_rx(rx_us);        // agv J 지연 시작점 = BLE 수신 시각 (BR-13)
         n = cmd_exec(line, CMD_SRC_LOCAL, out, sizeof(out), &act);
         ble_reply(out, n);
         if (act == CMD_ACT_REBOOT) {

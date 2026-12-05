@@ -12,7 +12,12 @@ void   agv_pass_init(void);
 size_t agv_pass_exec(const char *body, char *out, size_t cap);
 // 서버발 J 폐기 1건 기록 (BR-12, net_bridge 가 호출)
 void   agv_pass_count_server_j(void);
-// stat json 의 "agv" 객체 한 개 (BR-14): tx 송신 · rx 응답 · to 시간 초과 · jd 서버발 J 폐기 · lat/latmax 수신 처리→UART 송신 지연(us, BR-13)
+// stat json 의 "agv" 객체 한 개 (BR-14): tx 송신 · rx 응답 · to 시간 초과 · jd 서버발 J 폐기
+//  - lat/latmax = BLE 수신 → UART 송신(uart_write_bytes 직후) 지연(us, BR-13). J 만, USB 콘솔 경로 제외
 size_t agv_pass_json(char *buf, size_t cap);
+// 다음 agv_pass_exec 의 지연 시작 시각 표시 (BLE 줄 수신 시각). 같은 태스크의 다음 호출에만 적용
+void   agv_pass_mark_rx(int64_t rx_us);
+// 메인보드 UART 송신 직후 (main_tx_task). STX+'J' 프레임이면 지연 기록
+void   agv_pass_tx_done(const uint8_t *f, size_t len);
 // 메인보드 수신 프레임 관찰 (on_main_frame). J · M 이면 true = 서버 전달 제외. 기다리던 짝이면 대기 해제, 늦은 응답은 폐기
 bool   agv_pass_observe(const uint8_t *frame, size_t len);
