@@ -234,6 +234,18 @@ static inline bool bu_agv_has_j(const uint8_t *p, size_t n)
     return false;
 }
 
+// 서버 하향 페이로드 차단 판정 (BR-12). 메인보드 파서는 바이트 스트림이라 패킷 사이로 나뉜 STX | J 도 한 프레임
+//  - tail_stx = 직전 하향 페이로드 끝 바이트가 STX 였는지 (패킷 간 상태, 호출자가 보관)
+//  - 차단 = 페이로드 안 STX+'J' 또는 (tail_stx && 첫 바이트 'J')
+//  - 차단 여부와 무관하게 tail_stx 갱신, 빈 페이로드는 유지
+static inline bool bu_agv_down_block(bool *tail_stx, const uint8_t *p, size_t n)
+{
+    if (n == 0) return false;
+    bool block = bu_agv_has_j(p, n) || (*tail_stx && p[0] == 'J');
+    *tail_stx = p[n - 1] == 0x02;
+    return block;
+}
+
 // 메인보드 수신 프레임(STX..ETX)이 기다리는 응답인지: 같은 종류 + 같은 MsgID(자리 3) + 본문 검사 통과
 static inline bool bu_agv_reply_match(const uint8_t *f, size_t len, char type, char msg)
 {

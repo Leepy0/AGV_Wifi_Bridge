@@ -281,10 +281,33 @@ static void test_server_j(void)
     CHECK(!bu_agv_has_j(NULL, 0));
 }
 
+// 패킷 사이로 나뉜 STX | J 도 차단 (BR-12): 직전 페이로드 끝이 STX 면 다음 페이로드 첫 'J' 차단
+static void test_server_j_split(void)
+{
+    const agv_vec_t *j = agv_vec("J_REQ_DRIVE_50_50"), *m = agv_vec("M_Pr_30");
+    const uint8_t stx[] = { 0x02 };
+    const uint8_t w_stx[] = { 0x02, 'W', '0', '1', '0', '7', 0x03, 0x02 };
+    bool tail = false;
+    CHECK(!bu_agv_down_block(&tail, stx, sizeof(stx)) && tail);              // 단독 STX 통과, 상태 기억
+    CHECK(bu_agv_down_block(&tail, j->b + 1, j->n - 1) && !tail);           // J 본문 차단
+    tail = false;
+    CHECK(!bu_agv_down_block(&tail, w_stx, sizeof(w_stx)) && tail);          // ...ETX STX 통과
+    CHECK(bu_agv_down_block(&tail, j->b + 1, j->n - 1));                    // J 본문 차단
+    tail = false;
+    CHECK(!bu_agv_down_block(&tail, stx, sizeof(stx)));
+    CHECK(!bu_agv_down_block(&tail, NULL, 0) && tail);                       // 빈 페이로드 = 상태 유지
+    CHECK(!bu_agv_down_block(&tail, m->b + 1, m->n - 1) && !tail);          // STX 뒤 M 본문 통과
+    CHECK(!bu_agv_down_block(&tail, j->b + 1, j->n - 1));                   // 앞이 STX 아니면 'J' 시작 통과
+    CHECK(bu_agv_down_block(&tail, j->b, j->n) && !tail);                   // 통째 J 차단
+    const uint8_t j_stx[] = { 0x02, 'J', 0x02 };
+    CHECK(bu_agv_down_block(&tail, j_stx, sizeof(j_stx)) && tail);           // 차단해도 끝 STX 기억
+}
+
 int main(void)
 {
     test_agv();
     test_server_j();
+    test_server_j_split();
     test_json_i64();
     test_time_solve();
     test_hb_ms();

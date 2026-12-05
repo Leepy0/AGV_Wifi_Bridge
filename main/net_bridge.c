@@ -350,6 +350,7 @@ static void handle_cfg_cmd(const struct sockaddr_in *src, uint16_t seq, const ui
 static void net_rx_task(void *arg)
 {
     static uint8_t buf[BR_HDR_LEN + BR_PAYLOAD_MAX + 1];   // +1: 초과 길이 패킷 판별용
+    static bool down_tail_stx;          // 직전 MAIN_DOWN 페이로드 끝이 STX (패킷 사이로 나뉜 STX | J 차단)
     struct sockaddr_in src;
     br_hdr_t h;
     const uint8_t *pl;
@@ -379,7 +380,7 @@ static void net_rx_task(void *arg)
                 s_st.rx_foreign++;
                 break;
             }
-            if (bu_agv_has_j(pl, h.len)) {      // 서버발 J 차단 (BR-12, FT-22) — 조종은 현장 연결만. M 은 통과
+            if (bu_agv_down_block(&down_tail_stx, pl, h.len)) {     // 서버발 J 차단 (BR-12, FT-22) — 조종은 현장 연결만. M 은 통과
                 agv_pass_count_server_j();
                 break;
             }
