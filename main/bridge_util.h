@@ -246,6 +246,37 @@ static inline bool bu_agv_down_block(bool *tail_stx, const uint8_t *p, size_t n)
     return block;
 }
 
+// 서버 하향 'M' 튜닝 명령(CMD 가 TA · TK) 차단 (BR-15, FT-52). 바이트 스트림 상태기계 — 패킷 사이로 나뉘어도 처리
+//  - 프레임: STX 'M' PAN MSG AGV(2) CMD(2) … → STX 기준 CMD 는 자리 6·7. TX 등 다른 M 은 통과
+//  - CMD 가 끝난 바이트를 담은 패킷만 차단 (앞 패킷에 실린 앞부분은 이미 나간 뒤라 메인보드가 깨진 프레임으로 버림)
+//  - st 는 호출자가 보관 (패킷 간 상태), 차단 여부와 무관하게 갱신
+typedef struct {
+    uint8_t pos;    // STX 이후 읽은 바이트 수 (0 = 프레임 밖)
+    uint8_t c0;     // CMD 첫 글자
+} bu_tune_t;
+
+static inline bool bu_agv_tune_block(bu_tune_t *st, const uint8_t *p, size_t n)
+{
+    bool block = false;
+    for (size_t i = 0; i < n; i++) {
+        uint8_t b = p[i];
+        if (b == 0x02) {
+            st->pos = 1;
+        } else if (st->pos > 0) {
+            st->pos++;
+            if (st->pos == 2 && b != 'M') {
+                st->pos = 0;
+            } else if (st->pos == 7) {
+                st->c0 = b;
+            } else if (st->pos == 8) {
+                block |= st->c0 == 'T' && (b == 'A' || b == 'K');
+                st->pos = 0;
+            }
+        }
+    }
+    return block;
+}
+
 // 메인보드 수신 프레임(STX..ETX)이 기다리는 응답인지: 같은 종류 + 같은 MsgID(자리 3) + 본문 검사 통과
 static inline bool bu_agv_reply_match(const uint8_t *f, size_t len, char type, char msg)
 {

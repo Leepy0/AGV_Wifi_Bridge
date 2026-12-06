@@ -303,11 +303,54 @@ static void test_server_j_split(void)
     CHECK(bu_agv_down_block(&tail, j_stx, sizeof(j_stx)) && tail);           // 차단해도 끝 STX 기억
 }
 
+// 서버발 M 튜닝(TA · TK) 차단 (BR-15, FT-52): 프레임 STX 'M' PAN MSG AGV(2) CMD(2), 다른 M · J 는 이 함수에서 통과
+static void test_server_tune(void)
+{
+    const uint8_t ta[] = { 0x02, 'M', '0', '1', '0', '7', 'T', 'A', '0', '0', 0x03 };
+    const uint8_t tk[] = { 0x02, 'M', '0', '1', '0', '7', 'T', 'K', '0', '0', 0x03 };
+    const uint8_t tx[] = { 0x02, 'M', '0', '1', '0', '7', 'T', 'X', '0', '0', 0x03 };   // TX 등 다른 T 는 통과
+    const uint8_t ta_l[] = { 0x02, 'M', '0', '1', '0', '7', 't', 'a', '0', '0', 0x03 };  // 소문자(응답 꼴) 통과
+    const uint8_t pr[] = { 0x02, 'M', '0', '1', '0', '7', 'P', 'R', 0x03 };
+    const uint8_t jta[] = { 0x02, 'J', '0', '1', '0', '7', 'T', 'A', 0x03 };            // 'M' 아님 = 통과
+    bu_tune_t st = { 0 };
+    CHECK(bu_agv_tune_block(&st, ta, sizeof(ta)));
+    CHECK(bu_agv_tune_block(&st, tk, sizeof(tk)));
+    CHECK(!bu_agv_tune_block(&st, tx, sizeof(tx)));
+    CHECK(!bu_agv_tune_block(&st, ta_l, sizeof(ta_l)));
+    CHECK(!bu_agv_tune_block(&st, pr, sizeof(pr)));
+    CHECK(!bu_agv_tune_block(&st, jta, sizeof(jta)));
+    for (size_t i = 0; i < sizeof(k_agv) / sizeof(k_agv[0]); i++) {                      // 정본 M 벡터(PR PW ID Pr...) 통과
+        CHECK(!bu_agv_tune_block(&st, k_agv[i].b, k_agv[i].n));
+    }
+    uint8_t two[32];                                                                     // 묶음: 앞 프레임 통과, 뒤 TA
+    memcpy(two, pr, sizeof(pr));
+    memcpy(two + sizeof(pr), ta, sizeof(ta));
+    CHECK(bu_agv_tune_block(&st, two, sizeof(pr) + sizeof(ta)));
+    // 모든 분할 위치(1 바이트씩 포함)에서 CMD 가 끝나는 패킷만 차단
+    for (size_t cut = 1; cut < sizeof(ta); cut++) {
+        bu_tune_t s = { 0 };
+        CHECK(!bu_agv_tune_block(&s, ta, cut) || cut >= 8);
+        CHECK(bu_agv_tune_block(&s, ta + cut, sizeof(ta) - cut) || cut >= 8);
+    }
+    bu_tune_t s1 = { 0 };
+    bool hit = false;
+    for (size_t i = 0; i < sizeof(tk); i++) hit |= bu_agv_tune_block(&s1, tk + i, 1);   // 1 바이트씩
+    CHECK(hit);
+    hit = false;
+    for (size_t i = 0; i < sizeof(tx); i++) hit |= bu_agv_tune_block(&s1, tx + i, 1);
+    CHECK(!hit);
+    CHECK(!bu_agv_tune_block(&s1, NULL, 0));
+    bu_tune_t s2 = { 0 };                                                               // 잘린 프레임 뒤 새 STX 로 재동기
+    CHECK(!bu_agv_tune_block(&s2, ta, 5));
+    CHECK(bu_agv_tune_block(&s2, ta, sizeof(ta)));
+}
+
 int main(void)
 {
     test_agv();
     test_server_j();
     test_server_j_split();
+    test_server_tune();
     test_json_i64();
     test_time_solve();
     test_hb_ms();

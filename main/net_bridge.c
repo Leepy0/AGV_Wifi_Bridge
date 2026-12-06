@@ -351,6 +351,7 @@ static void net_rx_task(void *arg)
 {
     static uint8_t buf[BR_HDR_LEN + BR_PAYLOAD_MAX + 1];   // +1: 초과 길이 패킷 판별용
     static bool down_tail_stx;          // 직전 MAIN_DOWN 페이로드 끝이 STX (패킷 사이로 나뉜 STX | J 차단)
+    static bu_tune_t down_tune;         // M 튜닝(TA · TK) 차단용 스트림 상태 (BR-15)
     struct sockaddr_in src;
     br_hdr_t h;
     const uint8_t *pl;
@@ -380,8 +381,12 @@ static void net_rx_task(void *arg)
                 s_st.rx_foreign++;
                 break;
             }
-            if (bu_agv_down_block(&down_tail_stx, pl, h.len)) {     // 서버발 J 차단 (BR-12, FT-22) — 조종은 현장 연결만. M 은 통과
+            bool blk_j = bu_agv_down_block(&down_tail_stx, pl, h.len);    // 서버발 J 차단 (BR-12, FT-22) — 조종은 현장 연결만
+            bool blk_t = bu_agv_tune_block(&down_tune, pl, h.len);       // 서버발 M TA · TK 차단 (BR-15, FT-52). 두 상태 모두 항상 갱신
+            if (blk_j) {
                 agv_pass_count_server_j();
+            }
+            if (blk_j || blk_t) {
                 break;
             }
             uart_bridge_send_main(pl, h.len);   // 실패 시 uart tx_drop 카운트
